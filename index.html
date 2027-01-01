@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Calendar puzzle answers</title>
+<meta name="claude:search" content="Daily answer page for a wooden calendar puzzle with ten polyomino pieces that leave the month, date and weekday showing. Opens on today's solution, drawn as oak pieces on a dark petrol background. Step through days, pick any date, reveal the pieces one at a time as hints, or compare the same date in later years. Also known as a puzzle-a-day calendar solver.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600&family=Tinos:wght@700&display=swap">
+<style>
+:root{--bg:#0f3a40;--deep:#0a2a2f;--ink:#fdf8ef;--soft:#bcd3d1;--oak:#dcb88a;--mark:#ffd28a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;color-scheme:dark;background:var(--bg);color:var(--ink);font:17px/1.5 Figtree,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:Tinos,"Times New Roman",serif;font-weight:700;line-height:1.05;margin:0;text-wrap:balance}
+h1{font-size:clamp(32px,5.4vw,52px)}h2{font-size:clamp(24px,3vw,32px)}
+p{margin:0;max-width:60ch}
+button,input{font:600 16px/1 Figtree,system-ui,sans-serif;min-height:46px;border-radius:8px;border:0;padding:0 16px;background:var(--oak);color:#33200f;cursor:pointer}
+button.quiet{background:none;color:var(--ink);box-shadow:inset 0 0 0 1.5px #7fa5a3}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid var(--mark);outline-offset:3px}
+.band{padding:clamp(22px,4vw,56px) max(5vw,16px)}
+.in{max-width:1080px;margin:auto}
+svg{display:block;width:100%;height:auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.top{display:grid;gap:22px clamp(28px,5vw,72px);grid-template-columns:minmax(0,1fr)}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+#board{max-width:560px;width:100%;margin:auto;transition:opacity .15s}
+#board.busy{opacity:.45}
+.say{display:grid;gap:14px;align-content:start}
+#sum{font:700 clamp(26px,3.4vw,36px)/1.15 Tinos,"Times New Roman",serif;color:var(--mark)}
+#pick{color-scheme:light;background:var(--ink);flex:1 1 130px;max-width:210px;padding:0 10px}
+#today{padding:0 12px}
+.step{width:50px;padding:0;font-size:22px}
+@media(min-width:820px){.top{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);grid-template-rows:auto auto 1fr}#board{grid-column:1;grid-row:1/4}.head,.nav,.say{grid-column:2}}
+</style>
+<main>
+<section class="band"><div class="in top">
+  <div class="head"><h1 id="date">Calendar puzzle</h1></div>
+  <div class="row nav">
+    <button class="step" id="prev" aria-label="Previous day">‹</button>
+    <input type="date" id="pick" aria-label="Date to solve" min="1900-01-01" max="2999-12-31" required>
+    <button class="step" id="next" aria-label="Next day">›</button>
+    <button class="quiet" id="today">Today</button>
+  </div>
+  <div id="board"></div>
+  <div class="say" aria-live="polite">
+    <p id="sum">Working it out…</p>
+    <p id="why"></p>
+    <div class="row">
+      <button id="add">Add a piece</button>
+      <button class="quiet" id="clear">Clear board</button>
+      <button class="quiet" id="all">Show all</button>
+    </div>
+  </div>
+</div></section>
+<style>
+.later{background:var(--deep)}
+#years{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(140px,42vw),1fr));gap:18px;margin-top:22px}
+#years button{background:none;color:var(--ink);padding:0 0 6px;display:grid;gap:8px;line-height:1.3;text-align:left;font-weight:400;min-height:190px;align-content:start}
+#years b{font:700 21px/1.1 Tinos,"Times New Roman",serif}
+#years small{font-size:14px;color:var(--soft);display:block}
+#foot{margin-top:26px;color:var(--soft)}
+</style>
+<section class="band later"><div class="in">
+  <h2 id="lt">The same date in later years</h2>
+  <div id="years"></div>
+  <p id="foot">Nothing is stored. The page works out every answer for a date when you open it. Across all 2,562 date and weekday combinations there are 4,864,096.</p>
+</div></section>
+</main>
+<script id="solver">
+// Board squares live on an 8x7 grid held in two 28-bit words (rows 0-3, rows 4-7).
+const LAYOUT = `JAN FEB MAR APR MAY JUN --
+JUL AUG SEP OCT NOV DEC --
+1 2 3 4 5 6 7
+8 9 10 11 12 13 14
+15 16 17 18 19 20 21
+22 23 24 25 26 27 28
+29 30 31 SUN MON TUE WED
+-- -- -- -- THU FRI SAT`.split("\n").map(l => l.split(" "));
+const SHAPES = ["####", "##./.##", "#./#./##", "###/#../#..", "..##/###.", "##/#./##", "..#/###/..#", "##./###", ".#/.#/.#/##", "##./.#./.##"];
+const MONTHS = "JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split(" ");
+const DAYS = "SUN MON TUE WED THU FRI SAT".split(" ");
+const AT = {};
+let FULL_LO = 0, FULL_HI = 0;
+LAYOUT.forEach((row, r) => row.forEach((label, c) => {
+  if (label === "--") return;
+  AT[label] = r * 7 + c;
+  if (r < 4) FULL_LO |= 1 << (r * 7 + c); else FULL_HI |= 1 << ((r - 4) * 7 + c);
+}));
+
+function orientations(shape) {
+  let cells = [];
+  shape.split("/").forEach((row, r) => [...row].forEach((ch, c) => ch === "#" && cells.push([r, c])));
+  const seen = new Map();
+  for (let flip = 0; flip < 2; flip++) {
+    for (let turn = 0; turn < 4; turn++) {
+      cells = cells.map(([r, c]) => [c, -r]);
+      const top = Math.min(...cells.map(x => x[0])), left = Math.min(...cells.map(x => x[1]));
+      const norm = cells.map(([r, c]) => [r - top, c - left]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      seen.set(JSON.stringify(norm), norm);
+    }
+    cells = cells.map(([r, c]) => [r, -c]);
+  }
+  return [...seen.keys()].sort().map(k => seen.get(k));
+}
+
+// Every legal placement, grouped by the first square it covers.
+const PIECE = [], LO = [], HI = [], START = new Int32Array(57);
+{
+  const groups = Array.from({ length: 56 }, () => []);
+  SHAPES.forEach((shape, p) => orientations(shape).forEach(cells => {
+    for (let r0 = 0; r0 < 8; r0++) for (let c0 = 0; c0 < 7; c0++) {
+      let lo = 0, hi = 0, first = 99, ok = true;
+      for (const [r, c] of cells) {
+        const R = r0 + r, C = c0 + c, at = R * 7 + C;
+        if (R > 7 || C > 6 || LAYOUT[R][C] === "--") { ok = false; break; }
+        if (at < 28) lo |= 1 << at; else hi |= 1 << (at - 28);
+        first = Math.min(first, at);
+      }
+      if (ok) groups[first].push([p, lo, hi]);
+    }
+  }));
+  groups.forEach((g, i) => { START[i] = PIECE.length; for (const [p, lo, hi] of g) { PIECE.push(p); LO.push(lo); HI.push(hi); } });
+  START[56] = PIECE.length;
+}
+const P = Int32Array.from(PIECE), L = Int32Array.from(LO), H = Int32Array.from(HI);
+const rows4 = m => m | m << 7 | m << 14 | m << 21;
+const NOT0 = rows4(0x7E), NOT6 = rows4(0x3F); // every column but the first / the last
+const FITS = new Uint8Array(57);
+for (let a = 0; a < 4; a++) for (let b = 0; b < 8; b++) if (4 * a + 5 * b < 57) FITS[4 * a + 5 * b] = 1;
+const ones = v => { v -= (v >> 1) & 0x55555555; v = (v & 0x33333333) + ((v >> 2) & 0x33333333); return (((v + (v >> 4)) & 0x0F0F0F0F) * 0x01010101) >> 24; };
+
+// True if some closed-off gap can't be built from 4s and 5s.
+function deadGap(lo, hi) {
+  while (lo | hi) {
+    let a = 0, b = 0;
+    if (lo) a = lo & -lo; else b = hi & -hi;
+    for (;;) {
+      const a2 = (a | ((a & NOT6) << 1) | ((a & NOT0) >> 1) | (a << 7) | (a >> 7) | ((b & 127) << 21)) & lo;
+      const b2 = (b | ((b & NOT6) << 1) | ((b & NOT0) >> 1) | (b << 7) | (b >> 7) | (a >> 21)) & hi;
+      if (a2 === a && b2 === b) break;
+      a = a2; b = b2;
+    }
+    if (!FITS[ones(a) + ones(b)]) return true;
+    lo &= ~a; hi &= ~b;
+  }
+  return false;
+}
+
+// All solutions for a month/day/weekday, always in the same order.
+// Each solution is ten placement numbers.
+function solveAll(labels) {
+  let lo = FULL_LO, hi = FULL_HI;
+  for (const l of labels) { const at = AT[l]; if (at < 28) lo &= ~(1 << at); else hi &= ~(1 << (at - 28)); }
+  const out = [], path = new Int32Array(10);
+  (function go(lo, hi, used, depth) {
+    if (depth === 10) { for (let i = 0; i < 10; i++) out.push(path[i]); return; }
+    const at = lo ? 31 - Math.clz32(lo & -lo) : 59 - Math.clz32(hi & -hi);
+    for (let k = START[at], end = START[at + 1]; k < end; k++) {
+      if (used >> P[k] & 1 || L[k] & ~lo || H[k] & ~hi) continue;
+      const nlo = lo ^ L[k], nhi = hi ^ H[k];
+      if (deadGap(nlo, nhi)) continue;
+      path[depth] = k;
+      go(nlo, nhi, used | 1 << P[k], depth + 1);
+    }
+  })(lo, hi, 0, 0);
+  return out;
+}
+
+// The list order is stirred so that neighbouring years get very different answers.
+// Year mod n then picks one, and every answer is used once before any repeats.
+function pick(labels, year) {
+  const list = solveAll(labels), n = list.length / 10, at = year % n;
+  const gcd = (a, b) => b ? gcd(b, a % b) : a;
+  let stir = Math.round(n * 0.382);
+  while (gcd(stir, n) > 1) stir++;
+  const i = at * stir % n * 10;
+  const pieces = list.slice(i, i + 10).map(k => {
+    const cells = [];
+    for (let s = 0; s < 56; s++) if (s < 28 ? L[k] >> s & 1 : H[k] >> (s - 28) & 1) cells.push([s / 7 | 0, s % 7]);
+    return { p: P[k], cells };
+  });
+  return { n, at, pieces };
+}
+</script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const WOOD = ["#e3c092", "#c99a66", "#b98454", "#d8ab74", "#e9cda4", "#a8734a", "#cfa87c", "#ddb27e", "#bf8f62", "#ebc68f"];
+const ORDER = [5, 6, 9, 3, 4, 8, 0, 1, 7, 2]; // awkward pieces are revealed first
+const DAYNAMES = "Sunday Monday Tuesday Wednesday Thursday Friday Saturday".split(" ");
+const MONTHNAMES = "January February March April May June July August September October November December".split(" ");
+const num = n => n.toLocaleString("en-GB");
+
+// ---- drawing: every shape is the rounded outline of a set of squares
+function outline(cells, inset, rad) {
+  const S = new Set(cells.map(String)), has = (r, c) => S.has(r + "," + c), next = {};
+  for (const [r, c] of cells) {
+    if (!has(r - 1, c)) next[[c, r]] = [c + 1, r];
+    if (!has(r, c + 1)) next[[c + 1, r]] = [c + 1, r + 1];
+    if (!has(r + 1, c)) next[[c + 1, r + 1]] = [c, r + 1];
+    if (!has(r, c - 1)) next[[c, r + 1]] = [c, r];
+  }
+  const pts = [], start = Object.values(next)[0];
+  let p = start;
+  do { pts.push(p); p = next[p]; } while (String(p) !== String(start));
+  let d = "";
+  pts.forEach((q, i) => {
+    const a = pts.at(i - 1), b = pts[(i + 1) % pts.length];
+    const [ax, ay, bx, by] = [q[0] - a[0], q[1] - a[1], b[0] - q[0], b[1] - q[1]];
+    if (ax === bx && ay === by) return;
+    const x = q[0] * 100 + inset * (-ay - by), y = q[1] * 100 + inset * (ax + bx);
+    d += `${d ? "L" : "M"}${x - ax * rad} ${y - ay * rad}Q${x} ${y} ${x + bx * rad} ${y + by * rad}`;
+  });
+  return d + "Z";
+}
+const SQUARES = Object.entries(AT).map(([label, s]) => ({ label, cell: [s / 7 | 0, s % 7] }));
+const WELL = outline(SQUARES.map(s => s.cell), -3, 10);
+const tiles = keep => SQUARES.map(({ label, cell: [r, c] }) =>
+  `<rect x="${c * 100 + 2}" y="${r * 100 + 2}" width="96" height="96" rx="5" fill="${keep.includes(label) ? "#ffd28a" : "#fbf8f2"}"/><text x="${c * 100 + 50}" y="${r * 100 + (label.length > 2 ? 62 : 67)}" font-size="${label.length > 2 ? 36 : 50}">${label}</text>`).join("");
+
+function draw(pieces, name, keep = []) { // keep: squares to tint because they must stay uncovered
+  return `<svg viewBox="-45 -45 790 890" role="img" aria-label="${name}">
+<defs><pattern id="gh" width="170" height="46" patternUnits="userSpaceOnUse"><path d="M0 7q42 5 85 0t85 0M0 19q50-6 90 1t80-1M0 30q30 4 85 1t85-1M0 40q60 5 100-1t70 1" fill="none" stroke="#5b3413" stroke-width="1.6" opacity=".26"/></pattern><pattern id="gv" href="#gh" patternTransform="rotate(90)"/></defs>
+<rect x="-40" y="-33" width="780" height="873" rx="34" fill="#051a1d" opacity=".5"/>
+<rect x="-40" y="-42" width="780" height="873" rx="34" fill="#9c6e42"/><rect x="-40" y="-45" width="780" height="867" rx="34" fill="#d2a673"/><rect x="-40" y="-45" width="780" height="867" rx="34" fill="url(#gv)"/>
+<path d="${WELL}" fill="#4a2f1a"/><g fill="#8a4f24" font-family="Tinos,'Times New Roman',serif" font-weight="700" text-anchor="middle">${tiles(keep)}</g>
+${pieces.map(({ p, cells }) => { const d = outline(cells, 2.5, 9); return `<path d="${d}" transform="translate(0 5)" fill="#3b2412"/><path d="${d}" fill="${WOOD[p]}"/><path d="${d}" fill="url(#g${p % 2 ? "v" : "h"})" stroke="#fff3dc" stroke-opacity=".35" stroke-width="2"/>`; }).join("")}
+</svg>`;
+}
+
+// ---- solving happens in a worker so the page stays responsive
+let worker = null, ticket = 0;
+const waiting = new Map(), known = new Map();
+try {
+  worker = new Worker(URL.createObjectURL(new Blob([$("solver").textContent + "\nonmessage=e=>postMessage([e.data[0],pick(e.data[1],e.data[2])])"], { type: "text/javascript" })));
+  worker.onmessage = e => { waiting.get(e.data[0])?.(e.data[1]); waiting.delete(e.data[0]); };
+  worker.onerror = () => { worker = null; for (const [id, done] of waiting) { waiting.delete(id); done(null); } };
+} catch { worker = null; }
+const labelsFor = d => [MONTHS[d.getMonth()], String(d.getDate()), DAYS[d.getDay()]];
+async function answer(d) {
+  const key = d.toDateString();
+  if (known.has(key)) return known.get(key);
+  const args = [labelsFor(d), d.getFullYear()];
+  let got = worker && await new Promise(done => { waiting.set(++ticket, done); worker.postMessage([ticket, ...args]); });
+  if (!got) { await new Promise(r => setTimeout(r, 20)); got = pick(...args); }
+  got.pieces.sort((a, b) => ORDER.indexOf(a.p) - ORDER.indexOf(b.p));
+  known.set(key, got);
+  return got;
+}
+
+// ---- page state
+const midnight = (d = new Date()) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+const iso = d => `${String(d.getFullYear()).padStart(4, "0")}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const long = d => `${DAYNAMES[d.getDay()]} ${d.getDate()} ${MONTHNAMES[d.getMonth()]} ${d.getFullYear()}`;
+let day = midnight(), onToday = true, shown = 10, now = null;
+
+function paint() {
+  $("board").innerHTML = draw(now.pieces.slice(0, shown), `${shown} of 10 pieces placed for ${long(day)}`, shown < 10 ? labelsFor(day) : []);
+  $("add").disabled = $("all").disabled = shown === 10;
+  $("clear").disabled = shown === 0;
+}
+async function show(d, keepHints) {
+  const mine = day = d;
+  onToday = +d === +midnight();
+  if (!keepHints) shown = 10;
+  $("date").textContent = long(d);
+  $("pick").value = iso(d);
+  $("today").disabled = onToday;
+  $("board").classList.add("busy");
+  const got = await answer(d);
+  if (day !== mine) return;
+  now = got;
+  $("board").classList.remove("busy");
+  const y = d.getFullYear();
+  $("sum").textContent = `${y} mod ${num(got.n)} = ${num(got.at)}`;
+  $("why").textContent = `A ${DAYNAMES[d.getDay()]} ${d.getDate()} ${MONTHNAMES[d.getMonth()]} has ${num(got.n)} answers, numbered from 0. This is number ${num(got.at)}, and it can’t come round again for at least ${num(got.n)} years.`;
+  paint();
+  later(mine);
+}
+async function later(mine) {
+  const m = mine.getMonth(), dd = mine.getDate(), list = [];
+  for (let y = mine.getFullYear() + 1; list.length < 6; y++) { const d = new Date(y, m, dd); if (d.getMonth() === m) list.push(d); }
+  $("lt").textContent = `${dd} ${MONTHNAMES[m]} in later years`;
+  $("years").innerHTML = list.map((d, i) => `<button id="y${i}"><span></span><span><b>${d.getFullYear()}</b><small>${DAYNAMES[d.getDay()]}</small></span></button>`).join("");
+  list.forEach((d, i) => $("y" + i).onclick = () => { show(d); scrollTo({ top: 0 }); });
+  for (const [i, d] of list.entries()) {
+    const got = await answer(d);
+    if (day !== mine) return;
+    $("y" + i).firstChild.innerHTML = draw(got.pieces, `Solution for ${long(d)}`);
+  }
+}
+const move = n => show(new Date(day.getFullYear(), day.getMonth(), day.getDate() + n));
+$("prev").onclick = () => move(-1);
+$("next").onclick = () => move(1);
+$("today").onclick = () => show(midnight());
+$("pick").onchange = e => { const [y, m, d] = e.target.value.split("-").map(Number); if (y >= 1900 && y < 3000) show(new Date(y, m - 1, d)); };
+$("add").onclick = () => { if (now) { shown++; paint(); } };
+$("clear").onclick = () => { if (now) { shown = 0; paint(); } };
+$("all").onclick = () => { if (now) { shown = 10; paint(); } };
+addEventListener("keydown", e => { if (e.target === $("pick") || e.altKey || e.metaKey || e.ctrlKey) return; if (e.key === "ArrowLeft") move(-1); if (e.key === "ArrowRight") move(1); });
+// A tab left open overnight moves on to the new day.
+const roll = () => { if (onToday && +day !== +midnight()) show(midnight()); };
+addEventListener("visibilitychange", roll); addEventListener("focus", roll); setInterval(roll, 60000);
+
+const hot = window.claude?.hot;
+hot?.snapshot(() => ({ day: iso(day), onToday, shown }));
+const start = s => { if (s?.day && !s.onToday) { const [y, m, d] = s.day.split("-").map(Number); day = new Date(y, m - 1, d); } if (s?.shown >= 0) shown = s.shown; show(day, true); };
+hot?.ready ? hot.ready(start) : start(hot?.data);
+}
+</script>
+</body>
+</html>
